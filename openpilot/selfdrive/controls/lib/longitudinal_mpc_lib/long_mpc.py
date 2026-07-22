@@ -86,6 +86,22 @@ def get_stopped_equivalence_factor(v_lead):
 def get_safe_obstacle_distance(v_ego, t_follow):
   return (v_ego**2) / (2 * COMFORT_BRAKE) + t_follow * v_ego + STOP_DISTANCE
 
+# Scalar linear interpolation, clamped at the endpoints like np.interp. For a single-value lookup
+# against a tiny, fixed table, np.interp's dispatch overhead dwarfs the actual interpolation, so a
+# plain Python loop over a few points is cheaper here.
+def interp_scalar(x, xp, fp):
+  if x <= xp[0]:
+    return fp[0]
+  if x >= xp[-1]:
+    return fp[-1]
+  for i in range(1, len(xp)):
+    if x < xp[i]:
+      return fp[i - 1] + (fp[i] - fp[i - 1]) * (x - xp[i - 1]) / (xp[i] - xp[i - 1])
+  return fp[-1]
+
+A_CHANGE_COST_DECAY_XP = (0.0, 1.0, 2.0)
+A_CHANGE_COST_DECAY_FP = (1.0, 1.0, 0.0)
+
 def gen_long_model():
   model = AcadosModel()
   model.name = MODEL_NAME
@@ -252,7 +268,7 @@ class LongitudinalMpc:
     for i in range(N):
       # TODO don't hardcode A_CHANGE_COST idx
       # reduce the cost on (a-a_prev) later in the horizon.
-      W[4,4] = cost_weights[4] * np.interp(T_IDXS[i], [0.0, 1.0, 2.0], [1.0, 1.0, 0.0])
+      W[4,4] = cost_weights[4] * interp_scalar(T_IDXS[i], A_CHANGE_COST_DECAY_XP, A_CHANGE_COST_DECAY_FP)
       self.solver.cost_set(i, 'W', W)
     # Setting the slice without the copy make the array not contiguous,
     # causing issues with the C interface.
